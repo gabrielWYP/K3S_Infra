@@ -1,0 +1,2 @@
+# Copy to terraform.tfvars (ignored by git) before running terraform apply.
+budget_alert_recipients = "you@example.com"
