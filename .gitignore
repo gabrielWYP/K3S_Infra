@@ -11,6 +11,25 @@ k3s.yaml
 k3s.yaml.backup
 .kube/
 *.md
+!terraform/**/*.md
+
+# Terraform state, local overrides, providers, and credentials
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+.terraform.lock.hcl.bak
+*.pem
+*.key
 
 # Secrets archivos
 **/secrets*.yaml

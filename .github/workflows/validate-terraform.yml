@@ -1,0 +1,44 @@
+name: Validate Terraform
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - ".github/workflows/validate-terraform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-terraform-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Format and validate compartment modules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.15.8"
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive terraform
+
+      - name: Validate every compartment root module
+        run: |
+          set -euo pipefail
+          for dir in terraform/compartments/*; do
+            if [ -d "${dir}" ]; then
+              echo "::group::Validating ${dir}"
+              terraform -chdir="${dir}" init -backend=false -input=false
+              terraform -chdir="${dir}" validate
+              echo "::endgroup::"
+            fi
+          done
