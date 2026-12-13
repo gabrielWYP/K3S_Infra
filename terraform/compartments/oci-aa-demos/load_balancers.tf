@@ -1,6 +1,6 @@
 # Load Balancers (HTTP/HTTPS Flexible LB + WireGuard UDP Network Load Balancer)
 #
-# NOTE: SSL certificate "Cert-Cloudflare" on Free_LB_gabo is managed out-of-band
+# NOTE: SSL certificate "Cert-Cloudflare-Multi" on Free_LB_gabo is managed out-of-band
 # because OCI never returns TLS private keys via API.
 
 resource "oci_load_balancer_load_balancer" "free_lb_gabo" {
@@ -109,7 +109,7 @@ resource "oci_load_balancer_listener" "listener_full_strict" {
   }
 
   ssl_configuration {
-    certificate_name        = "Cert-Cloudflare"
+    certificate_name        = "Cert-Cloudflare-Multi"
     cipher_suite_name       = "oci-default-ssl-cipher-suite-v1"
     protocols               = ["TLSv1.2"]
     server_order_preference = "DISABLED"
