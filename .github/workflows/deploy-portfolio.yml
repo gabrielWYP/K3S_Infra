@@ -142,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           kubectl apply -f Vocational_Test/04-networking/ingressroute.yaml \
-            --namespace vocational-test
+            --namespace sandbox
 
       - name: Verify public Host routing
         run: |
