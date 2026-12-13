@@ -17,7 +17,7 @@ concurrency:
 
 env:
   KUBE_NAMESPACE: fulbito
-  PUBLIC_HOST: fulbito.ikigais.app
+  PUBLIC_HOST: fulbito.gabrielysidro.me
   IMAGE: ghcr.io/gabrielwyp/fulbito-escolar
 
 jobs:

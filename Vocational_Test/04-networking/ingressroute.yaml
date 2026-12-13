@@ -9,7 +9,7 @@ spec:
   entryPoints:
     - web
   routes:
-  - match: Host(`vocational-test.ikigais.app`)
+  - match: Host(`vocational-test.gabrielysidro.me`) || Host(`vocational-test.ikigais.app`)
     kind: Rule
     services:
     - name: vocational-test-service
@@ -21,7 +21,7 @@ spec:
     - name: vocational-test-service
       port: 8000
       weight: 1
-  - match: Host(`ikigais.app`)
+  - match: Host(`gabrielysidro.me`) || Host(`www.gabrielysidro.me`) || Host(`ikigais.app`) || Host(`www.ikigais.app`)
     kind: Rule
     services:
     - name: vocational-test-service

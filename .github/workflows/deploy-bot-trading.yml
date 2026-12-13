@@ -15,7 +15,7 @@ on:
       public-host:
         description: Public Traefik host
         required: false
-        default: bot-trading.ikigais.app
+        default: bot-trading.gabrielysidro.me
         type: string
     secrets:
       KUBECONFIG_B64:
@@ -40,7 +40,7 @@ on:
       public-host:
         description: Public Traefik host
         required: false
-        default: bot-trading.ikigais.app
+        default: bot-trading.gabrielysidro.me
         type: string
 
 permissions:
@@ -83,8 +83,8 @@ jobs:
             echo "::error::kube-namespace must be bot-trading"
             exit 1
           }
-          test "${PUBLIC_HOST}" = "bot-trading.ikigais.app" || {
-            echo "::error::public-host must be bot-trading.ikigais.app"
+          test "${PUBLIC_HOST}" = "bot-trading.gabrielysidro.me" || test "${PUBLIC_HOST}" = "bot-trading.ikigais.app" || {
+            echo "::error::public-host must be bot-trading.gabrielysidro.me (or legacy bot-trading.ikigais.app)"
             exit 1
           }
           [[ "${IMAGE_TAG}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || {

@@ -10,7 +10,7 @@ spec:
     - web
   routes:
     - kind: Rule
-      match: Host(`asistente-proveedor.ikigais.app`)
+      match: Host(`asistente-proveedor.gabrielysidro.me`) || Host(`asistente-proveedor.ikigais.app`)
       priority: 100
       services:
         - name: asistente-proveedor-web

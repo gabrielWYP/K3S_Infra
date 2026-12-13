@@ -8,12 +8,12 @@ spec:
   entryPoints:
     - web
   routes:
-  - match: "Host(`vocational-test.ikigais.app`)"
+  - match: "Host(`vocational-test.gabrielysidro.me`) || Host(`vocational-test.ikigais.app`)"
     kind: Rule
     services:
     - name: vocational-test
       port: 8000
-  - match: "Host(`ikigais.app`) && Path(`/vocational`)"
+  - match: "(Host(`gabrielysidro.me`) || Host(`ikigais.app`)) && Path(`/vocational`)"
     kind: Rule
     services:
     - name: vocational-test
@@ -30,7 +30,7 @@ spec:
   entryPoints:
     - web
   routes:
-  - match: "Host(`traefik.ikigais.app`) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))"
+  - match: "(Host(`traefik.gabrielysidro.me`) || Host(`traefik.ikigais.app`)) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))"
     kind: Rule
     services:
     - name: api@internal

@@ -9,7 +9,7 @@ spec:
     - web
   routes:
     - kind: Rule
-      match: Host(`fulbito.ikigais.app`)
+      match: Host(`fulbito.gabrielysidro.me`) || Host(`fulbito.ikigais.app`)
       middlewares:
         - name: fulbito-security-headers
       services:

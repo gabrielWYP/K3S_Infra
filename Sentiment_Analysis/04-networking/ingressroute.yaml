@@ -9,7 +9,7 @@ spec:
   entryPoints:
     - web
   routes:
-  - match: Host(`sentiment-analysis.ikigais.app`)
+  - match: Host(`sentiment-analysis.gabrielysidro.me`) || Host(`sentiment-analysis.ikigais.app`)
     kind: Rule
     services:
     - name: sentiment-web-service

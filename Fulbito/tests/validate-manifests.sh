@@ -4,7 +4,7 @@ app="$1"
 runner="$2"
 
 grep -q 'image: ghcr.io/gabrielwyp/fulbito-escolar:bootstrap' "${app}"
-grep -q 'match: Host(`fulbito.ikigais.app`)' "${app}"
+grep -q 'match: Host(`fulbito.gabrielysidro.me`)' "${app}"
 grep -q 'readOnlyRootFilesystem: true' "${app}"
 grep -q 'type: Recreate' "${app}"
 # Every namespaced object must land in the fulbito namespace.

@@ -14,7 +14,7 @@ spec:
     # Higher priority so it wins over the catch-all below: /metrics and
     # /ready are denied at the edge by bot-trading-internal-paths.
     - kind: Rule
-      match: Host(`bot-trading.ikigais.app`) && (PathPrefix(`/metrics`) || PathPrefix(`/ready`))
+      match: (Host(`bot-trading.gabrielysidro.me`) || Host(`bot-trading.ikigais.app`)) && (PathPrefix(`/metrics`) || PathPrefix(`/ready`))
       priority: 200
       middlewares:
         - name: bot-trading-internal-paths
@@ -22,7 +22,7 @@ spec:
         - name: bot-trading
           port: 8080
     - kind: Rule
-      match: Host(`bot-trading.ikigais.app`)
+      match: Host(`bot-trading.gabrielysidro.me`) || Host(`bot-trading.ikigais.app`)
       priority: 100
       services:
         - name: bot-trading

@@ -15,7 +15,7 @@ on:
       public-host:
         description: Public Traefik host
         required: false
-        default: asistente-proveedor.ikigais.app
+        default: asistente-proveedor.gabrielysidro.me
         type: string
     secrets:
       KUBECONFIG_B64:
@@ -77,8 +77,8 @@ jobs:
           OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
         run: |
           set -euo pipefail
-          test "${PUBLIC_HOST}" = "asistente-proveedor.ikigais.app" || {
-            echo "::error::public-host must be asistente-proveedor.ikigais.app"
+          test "${PUBLIC_HOST}" = "asistente-proveedor.gabrielysidro.me" || test "${PUBLIC_HOST}" = "asistente-proveedor.ikigais.app" || {
+            echo "::error::public-host must be asistente-proveedor.gabrielysidro.me (or legacy asistente-proveedor.ikigais.app)"
             exit 1
           }
           [[ "${IMAGE_TAG}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || {

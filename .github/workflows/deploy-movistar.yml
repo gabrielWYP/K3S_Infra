@@ -15,7 +15,7 @@ on:
       public-host:
         description: Public Traefik host
         required: false
-        default: reto-movistar.ikigais.app
+        default: reto-movistar.gabrielysidro.me
         type: string
       oci-namespace:
         description: OCI Object Storage namespace for the run audit trail
@@ -88,8 +88,8 @@ jobs:
             echo "::error::kube-namespace must be reto-movistar"
             exit 1
           }
-          test "${PUBLIC_HOST}" = "reto-movistar.ikigais.app" || {
-            echo "::error::public-host must be reto-movistar.ikigais.app"
+          test "${PUBLIC_HOST}" = "reto-movistar.gabrielysidro.me" || test "${PUBLIC_HOST}" = "reto-movistar.ikigais.app" || {
+            echo "::error::public-host must be reto-movistar.gabrielysidro.me (or legacy reto-movistar.ikigais.app)"
             exit 1
           }
           [[ "${IMAGE_TAG}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || {

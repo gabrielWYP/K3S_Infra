@@ -8,7 +8,7 @@ spec:
   entryPoints:
     - web
   routes:
-    - match: Host(`business-bot.ikigais.app`)
+    - match: Host(`business-bot.gabrielysidro.me`) || Host(`business-bot.ikigais.app`)
       kind: Rule
       services:
         - name: whatsapp-gateway-microservice-base-service
