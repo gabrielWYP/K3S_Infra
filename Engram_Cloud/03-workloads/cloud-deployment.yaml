@@ -1,0 +1,156 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: engram-cloud
+  labels:
+    app.kubernetes.io/name: engram-cloud
+    app.kubernetes.io/component: cloud
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: engram-cloud
+      app.kubernetes.io/component: cloud
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: engram-cloud
+        app.kubernetes.io/component: cloud
+    spec:
+      serviceAccountName: engram-cloud
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # The server exits if the database is still starting; wait for it so a
+      # fresh namespace never crash-loops while Postgres initializes.
+      initContainers:
+        - name: wait-for-postgres
+          image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -ec
+          args:
+            - |
+              attempts=0
+              until pg_isready -h engram-cloud-postgres -p 5432 \
+                -U engram -d engram_cloud > /dev/null 2>&1; do
+                attempts=$((attempts + 1))
+                if [ "$attempts" -ge 90 ]; then
+                  echo "engram-cloud-postgres did not become ready" >&2
+                  exit 1
+                fi
+                sleep 2
+              done
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 64Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: cloud
+          image: ghcr.io/gentleman-programming/engram@sha256:814834f06d0eee754f22594a48e3c4a3ca02a33bba6d0532e4905ba31e76a53a
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 18080
+              protocol: TCP
+          env:
+            - name: ENGRAM_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: engram-cloud-secrets
+                  key: ENGRAM_DATABASE_URL
+            - name: ENGRAM_CLOUD_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: engram-cloud-secrets
+                  key: ENGRAM_CLOUD_TOKEN
+            - name: ENGRAM_CLOUD_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: engram-cloud-secrets
+                  key: ENGRAM_CLOUD_ADMIN
+            - name: ENGRAM_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: engram-cloud-secrets
+                  key: ENGRAM_JWT_SECRET
+            - name: ENGRAM_CLOUD_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: engram-cloud-config
+                  key: ENGRAM_CLOUD_HOST
+            - name: ENGRAM_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: engram-cloud-config
+                  key: ENGRAM_PORT
+            - name: ENGRAM_CLOUD_ALLOWED_PROJECTS
+              valueFrom:
+                configMapKeyRef:
+                  name: engram-cloud-config
+                  key: ENGRAM_CLOUD_ALLOWED_PROJECTS
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi

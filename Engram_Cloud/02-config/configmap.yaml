@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: engram-cloud-config
+  labels:
+    app.kubernetes.io/name: engram-cloud
+data:
+  POSTGRES_USER: engram
+  POSTGRES_DB: engram_cloud
+  ENGRAM_CLOUD_HOST: "0.0.0.0"
+  ENGRAM_PORT: "18080"
+  # Same allowlist as the Docker Compose deployment; every enrolled project is
+  # allowed while bearer token and JWT authentication stay enforced.
+  ENGRAM_CLOUD_ALLOWED_PROJECTS: "*"

@@ -1,0 +1,22 @@
+# Tailnet-only exposure: the public OCI LB only forwards to Traefik
+# (30080/30090), never to this NodePort. Tailscale Serve terminates TLS on
+# 8443 and proxies to http://127.0.0.1:31080. Do not add a public
+# IngressRoute for this service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: engram-cloud
+  labels:
+    app.kubernetes.io/name: engram-cloud
+    app.kubernetes.io/component: cloud
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: engram-cloud
+    app.kubernetes.io/component: cloud
+  ports:
+    - name: http
+      port: 18080
+      targetPort: http
+      nodePort: 31080
+      protocol: TCP

@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: engram-cloud-postgres
+  labels:
+    app.kubernetes.io/name: engram-cloud
+    app.kubernetes.io/component: postgres
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: engram-cloud
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+      protocol: TCP
