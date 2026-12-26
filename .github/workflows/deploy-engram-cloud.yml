@@ -1,0 +1,249 @@
+name: Deploy Engram Cloud
+
+on:
+  workflow_call:
+    inputs:
+      kube-namespace:
+        description: Kubernetes namespace
+        required: false
+        default: engram-cloud
+        type: string
+    secrets:
+      KUBECONFIG_B64:
+        required: true
+      ENGRAM_POSTGRES_PASSWORD:
+        required: true
+      ENGRAM_CLOUD_TOKEN:
+        required: true
+      ENGRAM_CLOUD_ADMIN:
+        required: true
+      ENGRAM_JWT_SECRET:
+        required: true
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-engram-cloud-${{ inputs.kube-namespace || 'engram-cloud' }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate manifests
+    uses: gabrielwyp/K3S_Infra/.github/workflows/validate-manifests.yml@main
+    with:
+      manifest-path: Engram_Cloud
+
+  deploy:
+    name: Deploy to K3S
+    needs: validate
+    runs-on: self-hosted
+    env:
+      KUBE_NAMESPACE: ${{ inputs.kube-namespace || 'engram-cloud' }}
+      KUBECONFIG: /tmp/engram-cloud-kubeconfig-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@v6
+        with:
+          repository: gabrielwyp/K3S_Infra
+          ref: main
+
+      - name: Validate deployment inputs
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+          ENGRAM_POSTGRES_PASSWORD: ${{ secrets.ENGRAM_POSTGRES_PASSWORD }}
+          ENGRAM_CLOUD_TOKEN: ${{ secrets.ENGRAM_CLOUD_TOKEN }}
+          ENGRAM_CLOUD_ADMIN: ${{ secrets.ENGRAM_CLOUD_ADMIN }}
+          ENGRAM_JWT_SECRET: ${{ secrets.ENGRAM_JWT_SECRET }}
+        run: |
+          set -euo pipefail
+          test "${KUBE_NAMESPACE}" = "engram-cloud" || {
+            echo "::error::kube-namespace must be engram-cloud"
+            exit 1
+          }
+          for name in KUBECONFIG_B64 ENGRAM_POSTGRES_PASSWORD ENGRAM_CLOUD_TOKEN \
+            ENGRAM_CLOUD_ADMIN ENGRAM_JWT_SECRET; do
+            test -n "${!name:-}" || {
+              echo "::error::Missing required secret: ${name}"
+              exit 1
+            }
+          done
+
+      - name: Install kubectl
+        run: |
+          set -euo pipefail
+          KUBECTL_VERSION="v1.34.3"
+          case "$(uname -m)" in
+            x86_64) ARCH_SUFFIX="amd64" ;;
+            aarch64) ARCH_SUFFIX="arm64" ;;
+            *) echo "Unsupported architecture"; exit 1 ;;
+          esac
+          INSTALL_DIR="${RUNNER_TEMP}/kubectl-${KUBECTL_VERSION}"
+          mkdir -p "${INSTALL_DIR}"
+          base="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH_SUFFIX}"
+          curl -fsSL "${base}/kubectl" -o "${INSTALL_DIR}/kubectl"
+          curl -fsSL "${base}/kubectl.sha256" -o "${INSTALL_DIR}/kubectl.sha256"
+          (cd "${INSTALL_DIR}" && echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check)
+          chmod u+x "${INSTALL_DIR}/kubectl"
+          echo "${INSTALL_DIR}" >> "${GITHUB_PATH}"
+
+      - name: Configure K3S access
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "${KUBECONFIG_B64}" | base64 --decode > "${KUBECONFIG}"
+          kubectl cluster-info
+          kubectl create namespace "${KUBE_NAMESPACE}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Reconcile runtime secret
+        env:
+          ENGRAM_POSTGRES_PASSWORD: ${{ secrets.ENGRAM_POSTGRES_PASSWORD }}
+          ENGRAM_CLOUD_TOKEN: ${{ secrets.ENGRAM_CLOUD_TOKEN }}
+          ENGRAM_CLOUD_ADMIN: ${{ secrets.ENGRAM_CLOUD_ADMIN }}
+          ENGRAM_JWT_SECRET: ${{ secrets.ENGRAM_JWT_SECRET }}
+        run: |
+          set -euo pipefail
+          secret_dir="$(mktemp -d)"
+          trap 'rm -rf "${secret_dir}"' EXIT
+          chmod 700 "${secret_dir}"
+          umask 077
+          encoded_password="$(jq --raw-output --null-input --arg value "${ENGRAM_POSTGRES_PASSWORD}" '$value | @uri')"
+          printf '%s' "${ENGRAM_POSTGRES_PASSWORD}" > "${secret_dir}/POSTGRES_PASSWORD"
+          printf '%s' \
+            "postgres://engram:${encoded_password}@engram-cloud-postgres:5432/engram_cloud?sslmode=disable" \
+            > "${secret_dir}/ENGRAM_DATABASE_URL"
+          printf '%s' "${ENGRAM_CLOUD_TOKEN}" > "${secret_dir}/ENGRAM_CLOUD_TOKEN"
+          printf '%s' "${ENGRAM_CLOUD_ADMIN}" > "${secret_dir}/ENGRAM_CLOUD_ADMIN"
+          printf '%s' "${ENGRAM_JWT_SECRET}" > "${secret_dir}/ENGRAM_JWT_SECRET"
+          kubectl create secret generic engram-cloud-secrets \
+            --from-file=POSTGRES_PASSWORD="${secret_dir}/POSTGRES_PASSWORD" \
+            --from-file=ENGRAM_DATABASE_URL="${secret_dir}/ENGRAM_DATABASE_URL" \
+            --from-file=ENGRAM_CLOUD_TOKEN="${secret_dir}/ENGRAM_CLOUD_TOKEN" \
+            --from-file=ENGRAM_CLOUD_ADMIN="${secret_dir}/ENGRAM_CLOUD_ADMIN" \
+            --from-file=ENGRAM_JWT_SECRET="${secret_dir}/ENGRAM_JWT_SECRET" \
+            --namespace "${KUBE_NAMESPACE}" --dry-run=client -o yaml \
+            | kubectl apply -f -
+
+      - name: Record current deployment revisions
+        run: |
+          set -euo pipefail
+          postgres_gen="$(kubectl get deployment/engram-cloud-postgres \
+            --namespace "${KUBE_NAMESPACE}" --ignore-not-found \
+            -o jsonpath='{.metadata.generation}' || true)"
+          cloud_gen="$(kubectl get deployment/engram-cloud \
+            --namespace "${KUBE_NAMESPACE}" --ignore-not-found \
+            -o jsonpath='{.metadata.generation}' || true)"
+          echo "PRE_GEN_POSTGRES=${postgres_gen:-0}" >> "${GITHUB_ENV}"
+          echo "PRE_GEN_CLOUD=${cloud_gen:-0}" >> "${GITHUB_ENV}"
+
+      - name: Apply release
+        id: apply
+        run: |
+          set -euo pipefail
+          kubectl kustomize Engram_Cloud | grep --fixed-strings --quiet \
+            'ghcr.io/gentleman-programming/engram@sha256:814834f06d0eee754f22594a48e3c4a3ca02a33bba6d0532e4905ba31e76a53a'
+          kubectl apply -k Engram_Cloud
+
+      - name: Wait for Postgres rollout
+        id: postgres-rollout
+        run: |
+          set -euo pipefail
+          kubectl rollout status deployment/engram-cloud-postgres \
+            --namespace "${KUBE_NAMESPACE}" --timeout=5m
+
+      - name: Wait for Engram Cloud rollout
+        id: cloud-rollout
+        run: |
+          set -euo pipefail
+          kubectl rollout status deployment/engram-cloud \
+            --namespace "${KUBE_NAMESPACE}" --timeout=5m
+
+      - name: Verify internal health
+        run: |
+          set -euo pipefail
+          kubectl run engram-cloud-health-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+            --namespace "${KUBE_NAMESPACE}" --rm --restart=Never \
+            --image=curlimages/curl:8.16.0 --attach --quiet -- \
+            --fail --silent --show-error \
+            "http://engram-cloud.${KUBE_NAMESPACE}.svc.cluster.local:18080/health"
+
+      - name: Verify tailnet NodePort
+        run: |
+          set -euo pipefail
+          # Tailscale Serve only proxies to localhost; the OCI LB only forwards
+          # to Traefik (30080/30090), never to this NodePort.
+          probe() {
+            for attempt in 1 2 3 4 5 6; do
+              if curl -fsS --max-time 10 "$@"; then
+                echo
+                return 0
+              fi
+              echo "probe attempt ${attempt} failed; retrying in 5s"
+              sleep 5
+            done
+            return 1
+          }
+          probe "http://127.0.0.1:31080/health"
+
+      - name: Probe tailnet URL (informative)
+        run: |
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
+            "https://gabo-vm-arm.tail1a6b27.ts.net:8443/health" || true)"
+          if [ "${code}" = "200" ]; then
+            echo "Tailnet URL OK"
+          else
+            echo "::warning::Tailscale Serve on 8443 answered ${code};" \
+              "point it to http://127.0.0.1:31080 (see Engram_Cloud/README.md)"
+          fi
+
+      - name: Roll back failed release
+        if: failure() && steps.apply.outcome != 'skipped'
+        env:
+          APPLY_OUTCOME: ${{ steps.apply.outcome }}
+          POSTGRES_ROLLOUT_OUTCOME: ${{ steps.postgres-rollout.outcome }}
+        run: |
+          set -euo pipefail
+          rollback() {
+            local deployment="$1" pre_key="$2"
+            local pre current
+            pre="${!pre_key}"
+            current="$(kubectl get "deployment/${deployment}" \
+              --namespace "${KUBE_NAMESPACE}" \
+              -o jsonpath='{.metadata.generation}' 2>/dev/null || true)"
+            if [ -z "${current}" ] || [ "${current}" -le "${pre}" ]; then
+              echo "${deployment} was not changed by this release; skipping rollback"
+              return 0
+            fi
+            if [ "${pre}" -eq 0 ]; then
+              echo "::warning::${deployment} is a first release; no previous revision to roll back to"
+              return 0
+            fi
+            kubectl rollout undo "deployment/${deployment}" \
+              --namespace "${KUBE_NAMESPACE}" || return 1
+            kubectl rollout status "deployment/${deployment}" \
+              --namespace "${KUBE_NAMESPACE}" --timeout=5m || return 1
+          }
+          failed=0
+          if [ "${APPLY_OUTCOME}" = "failure" ] || [ "${POSTGRES_ROLLOUT_OUTCOME}" = "failure" ]; then
+            rollback engram-cloud-postgres PRE_GEN_POSTGRES || failed=1
+          else
+            echo "Postgres rollout succeeded; keeping it while rolling back Engram Cloud"
+          fi
+          rollback engram-cloud PRE_GEN_CLOUD || failed=1
+          exit "${failed}"
+
+      - name: Deployment diagnostics
+        if: failure()
+        run: |
+          kubectl get deployments,pods,services,persistentvolumeclaims,cronjobs \
+            --namespace "${KUBE_NAMESPACE}" -o wide || true
+          kubectl get events --namespace "${KUBE_NAMESPACE}" \
+            --sort-by='.lastTimestamp' | tail -30 || true
+
+      - name: Remove kubeconfig
+        if: always()
+        run: rm -f "${KUBECONFIG}"

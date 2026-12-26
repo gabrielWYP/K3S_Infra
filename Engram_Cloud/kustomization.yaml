@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: engram-cloud
+
+resources:
+  - 00-storage/postgres-pvc.yaml
+  - 00-storage/backups-pvc.yaml
+  - 01-rbac/serviceaccount.yaml
+  - 02-config/configmap.yaml
+  - 03-workloads/postgres-deployment.yaml
+  - 03-workloads/cloud-deployment.yaml
+  - 04-networking/postgres-service.yaml
+  - 04-networking/cloud-service.yaml
+  - 05-operations/backup-cronjob.yaml
