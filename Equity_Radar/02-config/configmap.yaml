@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: equity-radar-config
+  labels:
+    app.kubernetes.io/name: equity-radar
+data:
+  PORT: "8080"
+  EQUITY_RADAR_DATA_DIR: /var/lib/equity-radar
+  SEC_USER_AGENT: "EquityRadarK3S/1.0 (gabriel@ikigais.app)"
+  EQUITY_RADAR_UNIVERSE: sp500

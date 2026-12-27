@@ -1,0 +1,17 @@
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: equity-radar
+  labels:
+    app.kubernetes.io/name: equity-radar
+spec:
+  entryPoints:
+    - web
+  routes:
+    - kind: Rule
+      match: Host(`equity-radar.gabrielysidro.me`) || Host(`equity-radar.ikigais.app`)
+      middlewares:
+        - name: equity-radar-security-headers
+      services:
+        - name: equity-radar
+          port: 8080
