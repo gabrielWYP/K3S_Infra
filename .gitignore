@@ -12,6 +12,10 @@ k3s.yaml.backup
 .kube/
 *.md
 !terraform/**/*.md
+!Equity_Radar/**/*.md
+
+# Equity Radar runtime DB and SEC cache
+Equity_Radar/app/data/
 
 # Terraform state, local overrides, providers, and credentials
 **/.terraform/

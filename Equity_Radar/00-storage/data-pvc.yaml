@@ -1,0 +1,15 @@
+# Persistent storage for SQLite database (WAL), SEC EDGAR cache, and backtest JSONs.
+# Shared between the web Deployment and scheduled CronJobs on the single K3s node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: equity-radar-data
+  labels:
+    app.kubernetes.io/name: equity-radar
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 4Gi

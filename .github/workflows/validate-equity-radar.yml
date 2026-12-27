@@ -1,0 +1,76 @@
+name: Validate Equity Radar
+
+on:
+  pull_request:
+    paths:
+      - "Equity_Radar/**"
+      - ".github/workflows/deploy-equity-radar.yml"
+      - ".github/workflows/validate-equity-radar.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-equity-radar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Python unit tests & Docker build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --disable-pip-version-check --quiet -r Equity_Radar/app/requirements.txt pytest==8.3.5
+
+      - name: Run unit tests
+        run: pytest -v Equity_Radar/app/tests
+
+      - name: Verify Docker image builds
+        run: docker build --tag equity-radar:ci-test Equity_Radar/app
+
+  manifests:
+    name: Render and validate manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@v6
+
+      - name: Render Kustomize manifests
+        run: |
+          set -euo pipefail
+          kubectl kustomize Equity_Radar > "${RUNNER_TEMP}/equity-radar.yaml"
+          bash Equity_Radar/tests/validate-manifests.sh "${RUNNER_TEMP}/equity-radar.yaml"
+
+      - name: Install kubeconform
+        env:
+          KUBECONFORM_VERSION: v0.6.7
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
+            | tar --extract --gzip --directory "${RUNNER_TEMP}" kubeconform
+          echo "${RUNNER_TEMP}" >> "${GITHUB_PATH}"
+
+      - name: Validate Kubernetes schemas
+        run: |
+          kubeconform -strict -ignore-missing-schemas \
+            -schema-location default \
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+            -summary "${RUNNER_TEMP}/equity-radar.yaml"
+
+      - name: Lint YAML
+        run: |
+          python -m pip install --disable-pip-version-check --quiet yamllint==1.37.1
+          yamllint -d '{extends: relaxed, rules: {line-length: {max: 160}}}' \
+            Equity_Radar \
+            .github/workflows/deploy-equity-radar.yml \
+            .github/workflows/validate-equity-radar.yml

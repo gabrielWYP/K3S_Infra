@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Equity Radar · S&amp;P 500 (SEC EDGAR)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="logo-dot">ER</div>
+        <div>
+          <h1>Equity Radar <span class="tag-sp">S&amp;P 500</span></h1>
+          <p class="subtitle">Análisis fundamental automático desde SEC EDGAR (10-K / 10-Q) · Enfoque valor &amp; calidad</p>
+        </div>
+      </div>
+
+      <div class="controls">
+        <div class="view-switch" role="tablist" aria-label="Vista principal">
+          <button class="v-btn active" data-view="radar">Radar Actual</button>
+          <button class="v-btn" data-view="backtest">Backtesting (2019–2026)</button>
+        </div>
+
+        <div id="radarControls" class="radar-controls">
+          <div class="horizon-switch" role="group" aria-label="Horizonte temporal">
+            <button class="h-btn active" data-horizon="global">Global</button>
+            <button class="h-btn" data-horizon="short">1–2 años</button>
+            <button class="h-btn" data-horizon="long">5–10+ años</button>
+          </div>
+
+          <div class="refresh-group">
+            <select id="universeSelect" aria-label="Universo de empresas">
+              <option value="top10">Top 10 USA (MVP)</option>
+              <option value="top25">Top 25 USA</option>
+              <option value="sp500:50">S&amp;P 500 (50 empresas)</option>
+              <option value="sp500">S&amp;P 500 Completo</option>
+            </select>
+            <button id="refreshBtn" class="btn-primary">Revisar SEC / Actualizar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="progressBarWrap" class="progress-wrap hidden">
+      <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+      <span id="progressText" class="progress-text">Iniciando...</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="radarView">
+    <section class="horizon-banner" id="horizonBanner">
+      <div>
+        <strong id="horizonTitle">Vista Global (Balanceada)</strong>
+        <span id="horizonDesc">Combina 50% valoración y solidez a corto/mediano plazo + 50% calidad (ROIC/márgenes) y crecimiento a largo plazo.</span>
+      </div>
+      <div id="mvpHint" class="mvp-hint hidden"></div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Empresas Analizadas</div>
+        <div class="kpi-value" id="kpiCount">--</div>
+        <div class="kpi-sub" id="kpiLastRun">Esperando datos...</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Índice Promedio</div>
+        <div class="kpi-value" id="kpiAvg">--</div>
+        <div class="kpi-sub">Escala 0 a 100 (horizonte activo)</div>
+      </div>
+      <div class="kpi-card kpi-good">
+        <div class="kpi-label">Oportunidades (≥ 68)</div>
+        <div class="kpi-value" id="kpiBuy">--</div>
+        <div class="kpi-sub">Mejor relación calidad / precio</div>
+      </div>
+      <div class="kpi-card kpi-warn">
+        <div class="kpi-label">Caras / Sobrevaloradas</div>
+        <div class="kpi-value" id="kpiOver">--</div>
+        <div class="kpi-sub">Múltiplos exigentes o prima sobre DCF</div>
+      </div>
+    </section>
+
+    <section class="rankings-grid">
+      <div class="panel panel-buy">
+        <div class="panel-header">
+          <div>
+            <h2>Top 10 · Mejores para Comprar</h2>
+            <p class="panel-sub" id="buySub">Mayor puntaje en el horizonte seleccionado</p>
+          </div>
+          <span class="pill pill-emerald">Oportunidad</span>
+        </div>
+        <div id="topBuyList" class="card-list">
+          <div class="empty-state">Cargando ranking...</div>
+        </div>
+      </div>
+
+      <div class="panel panel-avoid">
+        <div class="panel-header">
+          <div>
+            <h2>Top 10 · No Comprar / Sobrevaloradas</h2>
+            <p class="panel-sub" id="avoidSub">Menor margen de seguridad o mayor riesgo de valoración</p>
+          </div>
+          <span class="pill pill-rose">Alerta</span>
+        </div>
+        <div id="topAvoidList" class="card-list">
+          <div class="empty-state">Cargando ranking...</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel filings-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Últimos reportes oficiales detectados en SEC EDGAR</h2>
+          <p class="panel-sub">Estados financieros trimestrales (10-Q) y anuales (10-K) usados en el cálculo</p>
+        </div>
+      </div>
+      <div id="filingsStrip" class="filings-strip"></div>
+    </section>
+
+    <section class="panel table-panel">
+      <div class="panel-header table-toolbar">
+        <div>
+          <h2>Universo Completo Analizado</h2>
+          <p class="panel-sub">Haz clic en cualquier empresa para ver su ficha detallada, gráficas SEC y tesis por horizonte</p>
+        </div>
+        <div class="filters">
+          <input id="searchInput" type="search" placeholder="Buscar ticker o empresa..." />
+          <select id="sectorFilter">
+            <option value="">Todos los sectores</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table id="companiesTable">
+          <thead>
+            <tr>
+              <th data-sort="ticker">Empresa</th>
+              <th data-sort="price" class="num">Precio</th>
+              <th data-sort="intrinsic_value" class="num">Valor DCF</th>
+              <th data-sort="margin_of_safety" class="num">Margen Seg.</th>
+              <th data-sort="score" class="num">Score Activo</th>
+              <th data-sort="short" class="num">1–2A</th>
+              <th data-sort="long" class="num">5–10A</th>
+              <th data-sort="pe" class="num">P/E</th>
+              <th data-sort="ps" class="num">P/S</th>
+              <th data-sort="p_fcf" class="num">P/FCF</th>
+              <th data-sort="roic" class="num">ROIC</th>
+              <th data-sort="rev_cagr_3y" class="num">Crec. 3a</th>
+              <th>Valoración</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+      </div>
+    </section>
+    </div>
+
+    <!-- BACKTESTING VIEW -->
+    <div id="backtestView" class="hidden">
+      <section class="horizon-banner">
+        <div>
+          <strong>Backtesting Histórico Point-in-Time (2019–2026)</strong>
+          <span>Evalúa cada 1 de abril usando estrictamente reportes SEC con <code>filed &lt;= fecha</code> (cero sesgo de futuro) y retornos totales con splits + dividendos.</span>
+        </div>
+        <div class="refresh-group">
+          <select id="btUniverseSelect" aria-label="Universo de backtest">
+            <option value="sp500">S&amp;P 500 Completo (~500 empresas)</option>
+            <option value="backtest35">Backtest 35 Diverso (Calibración)</option>
+            <option value="top25">Top 25 USA</option>
+            <option value="top10">Top 10 USA</option>
+          </select>
+          <button id="btRunBtn" class="btn-primary">Correr Backtest</button>
+        </div>
+      </section>
+
+      <section class="bt-toolbar">
+        <div class="bt-control-group">
+          <span class="bt-label">Periodo:</span>
+          <div class="horizon-switch" id="btPeriodSwitch">
+            <button class="h-btn active" data-bt-period="recent">2019–2026</button>
+            <button class="h-btn" data-bt-period="oot_2014_2018">2014–2018 (Out-of-Time)</button>
+          </div>
+        </div>
+        <div class="bt-control-group">
+          <span class="bt-label">Índice evaluado:</span>
+          <div class="horizon-switch" id="btIndexSwitch">
+            <button class="h-btn active" data-bt-index="global">Global</button>
+            <button class="h-btn" data-bt-index="short">1–2 años</button>
+            <button class="h-btn" data-bt-index="long">5–10+ años</button>
+          </div>
+        </div>
+        <div class="bt-control-group">
+          <span class="bt-label">Horizonte de retorno futuro:</span>
+          <div class="horizon-switch" id="btHorizonSwitch">
+            <button class="h-btn active" data-bt-horizon="1y">1 año</button>
+            <button class="h-btn" data-bt-horizon="2y">2 años</button>
+            <button class="h-btn" data-bt-horizon="3y">3 años</button>
+            <button class="h-btn" data-bt-horizon="5y">5 años</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="kpi-grid">
+        <div class="kpi-card kpi-good">
+          <div class="kpi-label">Retorno Promedio Top 25% (Comprar)</div>
+          <div class="kpi-value" id="btKpiTop">--</div>
+          <div class="kpi-sub" id="btKpiTopSub">Cuartil con mejor puntaje</div>
+        </div>
+        <div class="kpi-card kpi-warn">
+          <div class="kpi-label">Retorno Promedio Bottom 25% (No Comprar)</div>
+          <div class="kpi-value" id="btKpiBot">--</div>
+          <div class="kpi-sub">Cuartil con menor puntaje</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Diferencial (Top − Bottom)</div>
+          <div class="kpi-value" id="btKpiSpread">--</div>
+          <div class="kpi-sub" id="btKpiSpy">vs. S&amp;P 500 (SPY): --</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Spearman IC / Tasa de Acierto</div>
+          <div class="kpi-value" id="btKpiIc">--</div>
+          <div class="kpi-sub" id="btKpiWin">--</div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>Conclusiones Cuantitativas Automáticas</h2>
+            <p class="panel-sub" id="btMetaLine">Cargando resultados de backtest...</p>
+          </div>
+        </div>
+        <ul id="btInsightsList" class="bullet-list"></ul>
+      </section>
+
+      <section class="rankings-grid">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Curva Acumulada (Base 100 · Rebalanceo Anual 2019–2026)</h2>
+              <p class="panel-sub">Crecimiento de 100 USD rebalanceando cada abril según el índice seleccionado</p>
+            </div>
+          </div>
+          <div id="btEquityChart"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Resultados Año a Año (<span id="btYearHorizLabel">1 año</span>)</h2>
+              <p class="panel-sub">Qué eligió el modelo cada abril y cuánto rindió realmente después</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Año</th>
+                  <th class="num">Top 25%</th>
+                  <th class="num">Bot 25%</th>
+                  <th class="num">Spread</th>
+                  <th class="num">SPY</th>
+                  <th class="num">IC</th>
+                  <th>Top Picks</th>
+                </tr>
+              </thead>
+              <tbody id="btYearlyBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h2>¿Qué Métricas Dan Señal Más Fuerte? (Ranking Spearman Rank IC)</h2>
+            <p class="panel-sub">Correlación de rango entre cada métrica al inicio del periodo y el retorno real posterior. IC &gt; +0.15 = señal fuerte; cercano a 0 = ruido; negativo = señal invertida en 2019–2026.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Métrica / Factor</th>
+                <th>Grupo</th>
+                <th>Regla</th>
+                <th class="num">IC 1A</th>
+                <th class="num">Spread 1A</th>
+                <th class="num">IC 2A</th>
+                <th class="num">IC 3A</th>
+                <th class="num">Spread 3A</th>
+                <th class="num">IC 5A</th>
+                <th>Fuerza de Señal (<span id="btSignalHoriz">3 años</span>)</th>
+              </tr>
+            </thead>
+            <tbody id="btFactorsBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <p>
+        <strong>Nota metodológica:</strong> Todos los números financieros se extraen directamente de los reportes oficiales XBRL de la SEC (<code>data.sec.gov</code>) y cotizaciones de mercado. El valor intrínseco usa un modelo DCF conservador (tasa de descuento 9.5%). Esta herramienta tiene fines informativos y de investigación; no constituye asesoría financiera personalizada.
+      </p>
+    </footer>
+  </main>
+
+  <!-- Company Detail Modal -->
+  <div id="detailModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-card">
+      <button id="modalClose" class="modal-close" aria-label="Cerrar">&times;</button>
+      <div id="modalContent"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

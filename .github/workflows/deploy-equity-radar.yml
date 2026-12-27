@@ -1,0 +1,196 @@
+name: Deploy Equity Radar
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "Equity_Radar/**"
+      - ".github/workflows/deploy-equity-radar.yml"
+  workflow_dispatch:
+    inputs:
+      image-tag:
+        description: Optional existing image tag (leave empty to build from current commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-equity-radar
+  cancel-in-progress: false
+
+env:
+  KUBE_NAMESPACE: equity-radar
+  PUBLIC_HOST: equity-radar.gabrielysidro.me
+  IMAGE: ghcr.io/gabrielwyp/equity-radar
+
+jobs:
+  validate:
+    name: Validate manifests
+    uses: gabrielwyp/K3S_Infra/.github/workflows/validate-manifests.yml@main
+    with:
+      manifest-path: Equity_Radar
+
+  build:
+    name: Build and push ARM64 image
+    needs: validate
+    runs-on: ubuntu-latest
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Compute immutable image tag
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.image-tag }}" ]; then
+            echo "tag=${{ inputs.image-tag }}" >> "${GITHUB_OUTPUT}"
+            echo "skip_build=true" >> "${GITHUB_OUTPUT}"
+          else
+            short_sha="$(git rev-parse --short=12 HEAD)"
+            echo "tag=main-${short_sha}" >> "${GITHUB_OUTPUT}"
+            echo "skip_build=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Set up QEMU
+        if: steps.meta.outputs.skip_build == 'false'
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: steps.meta.outputs.skip_build == 'false'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: steps.meta.outputs.skip_build == 'false'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image (linux/arm64)
+        if: steps.meta.outputs.skip_build == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: Equity_Radar/app
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to K3S
+    needs: build
+    runs-on: self-hosted
+    env:
+      IMAGE_TAG: ${{ needs.build.outputs.image-tag }}
+      KUBECONFIG: /tmp/equity-radar-kubeconfig-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout infrastructure
+        uses: actions/checkout@v6
+        with:
+          repository: gabrielwyp/K3S_Infra
+          ref: main
+
+      - name: Validate deployment inputs
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          [[ "${IMAGE_TAG}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || {
+            echo "::error::Invalid OCI image tag"
+            exit 1
+          }
+          test -n "${KUBECONFIG_B64:-}" || {
+            echo "::error::Missing required secret: KUBECONFIG_B64"
+            exit 1
+          }
+
+      - name: Install kubectl
+        run: |
+          set -euo pipefail
+          KUBECTL_VERSION="v1.34.3"
+          case "$(uname -m)" in
+            x86_64) ARCH_SUFFIX="amd64" ;;
+            aarch64) ARCH_SUFFIX="arm64" ;;
+            *) echo "Unsupported architecture"; exit 1 ;;
+          esac
+          INSTALL_DIR="${RUNNER_TEMP}/kubectl-${KUBECTL_VERSION}"
+          mkdir -p "${INSTALL_DIR}"
+          base="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH_SUFFIX}"
+          curl -fsSL "${base}/kubectl" -o "${INSTALL_DIR}/kubectl"
+          curl -fsSL "${base}/kubectl.sha256" -o "${INSTALL_DIR}/kubectl.sha256"
+          (cd "${INSTALL_DIR}" && echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check)
+          chmod u+x "${INSTALL_DIR}/kubectl"
+          echo "${INSTALL_DIR}" >> "${GITHUB_PATH}"
+
+      - name: Configure K3S access
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "${KUBECONFIG_B64}" | base64 --decode > "${KUBECONFIG}"
+          kubectl cluster-info
+          kubectl create namespace "${KUBE_NAMESPACE}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply immutable release
+        run: |
+          set -euo pipefail
+          sed -i "s/newTag: bootstrap/newTag: ${IMAGE_TAG}/g" Equity_Radar/kustomization.yaml
+          kubectl kustomize Equity_Radar | grep --fixed-strings --quiet "${IMAGE}:${IMAGE_TAG}"
+          kubectl apply -k Equity_Radar
+
+      - name: Wait for rollout
+        run: |
+          set -euo pipefail
+          kubectl rollout status deployment/equity-radar \
+            --namespace "${KUBE_NAMESPACE}" --timeout=5m
+
+      - name: Verify internal service health
+        run: |
+          set -euo pipefail
+          service_dns="equity-radar.${KUBE_NAMESPACE}.svc.cluster.local:8080"
+          kubectl run equity-radar-health-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+            --namespace "${KUBE_NAMESPACE}" --rm --restart=Never \
+            --image=curlimages/curl:8.16.0 --attach --quiet -- \
+            --fail --silent --show-error "http://${service_dns}/health"
+          kubectl run equity-radar-ready-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
+            --namespace "${KUBE_NAMESPACE}" --rm --restart=Never \
+            --image=curlimages/curl:8.16.0 --attach --quiet -- \
+            --fail --silent --show-error "http://${service_dns}/ready"
+
+      - name: Probe public URL (informative)
+        run: |
+          code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://${PUBLIC_HOST}/health" || true)"
+          if [ "${code}" = "200" ]; then
+            echo "Public URL OK"
+          else
+            echo "::warning::https://${PUBLIC_HOST}/health answered ${code}; verify Cloudflare DNS for ${PUBLIC_HOST}"
+          fi
+
+      - name: Roll back failed release
+        if: failure()
+        run: |
+          set +e
+          kubectl rollout undo deployment/equity-radar --namespace "${KUBE_NAMESPACE}"
+
+      - name: Deployment diagnostics
+        if: failure()
+        run: |
+          kubectl get deployments,cronjobs,pods,services,ingressroutes,pvc \
+            --namespace "${KUBE_NAMESPACE}" -o wide || true
+          kubectl get events --namespace "${KUBE_NAMESPACE}" --sort-by='.lastTimestamp' | tail -30 || true
+
+      - name: Remove kubeconfig
+        if: always()
+        run: rm -f "${KUBECONFIG}"
