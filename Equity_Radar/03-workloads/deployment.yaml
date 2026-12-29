@@ -44,6 +44,11 @@ spec:
           envFrom:
             - configMapRef:
                 name: equity-radar-config
+            # Admin token for mutating UI endpoints (/api/refresh, /api/backtest/run).
+            # Kept optional so pods stay startable; fail-closed (403) if Secret is absent.
+            - secretRef:
+                name: equity-radar-admin
+                optional: true
           resources:
             requests:
               cpu: 50m

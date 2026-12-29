@@ -154,6 +154,45 @@ select, input[type="search"] {
 .btn-primary:hover { opacity: 0.92; }
 .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.btn-lock {
+  background: var(--surface);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn-lock.unlocked {
+  color: var(--emerald);
+  border-color: rgba(16, 185, 129, 0.5);
+  background: var(--emerald-bg);
+}
+.btn-secondary {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.auth-card { width: min(460px, 100%); }
+.auth-form { display: flex; flex-direction: column; gap: 10px; }
+.auth-form input[type="password"] {
+  background: #0d1424; color: var(--text);
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; font-size: 0.86rem;
+}
+.auth-error {
+  color: var(--rose); font-size: 0.8rem;
+  background: var(--rose-bg); border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 7px; padding: 7px 10px;
+}
+.auth-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+
 .progress-wrap {
   max-width: 1400px; margin: 0 auto; padding: 0 20px 10px;
   display: flex; align-items: center; gap: 12px;

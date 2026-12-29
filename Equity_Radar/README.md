@@ -2,32 +2,49 @@
 
 Radar fundamental y motor de backtesting *point-in-time* para las ~500 empresas del **S&P 500**, alimentado directamente desde la API oficial de **SEC EDGAR** (`10-K`/`10-Q` XBRL) y cotizaciones de mercado.
 
-## Orden de ejecución y cadencia recomendada
+- **Namespace:** `equity-radar`
+- **Hosts públicos:** `equity-radar.gabrielysidro.me` · `equity-radar.ikigais.app`
+- **Imagen:** `ghcr.io/gabrielwyp/equity-radar` (`linux/arm64`)
 
-1. **Refresco diario post-cierre (`equity-radar-refresh`, Lun–Vie 22:15 UTC):**
-   - Descarga precios de cierre del día, revisa si alguna empresa del S&P 500 publicó un nuevo `10-Q` o `10-K` en SEC EDGAR (las empresas tienen cierres fiscales escalonados durante todo el año), recalcula múltiplos (`P/S`, `PEG`, `P/E`, `P/FCF`, DCF) y actualiza el SQLite en modo WAL.
-2. **Validación histórica trimestral (`equity-radar-backtest`, 1er domingo de Ene/Abr/Jul/Oct 06:00 UTC):**
-   - Re-ejecuta el backtest *point-in-time* sobre el S&P 500 para monitorear la estabilidad de los factores (Spearman IC y spreads) sin sobreajustar pesos semanalmente.
-3. **Dashboard Web (`equity-radar` Deployment en puerto `8080`):**
-   - Sirve el ranking **Top 10 Comprar / Top 10 No Comprar** por horizontes (`Global`, `1–2 años`, `5–10+ años`), fichas detalladas con gráficas SEC y la pestaña **Backtesting (2019–2026 y 2014–2018 Out-of-Time)**.
+## Flujo CI/CD
 
-## Desarrollo local
+1. **Pull Requests** → `.github/workflows/validate-equity-radar.yml`: `pytest`, build Docker, `kubectl kustomize` (app + `ci-runner`), `validate-manifests.sh`, `kubeconform -strict` y `yamllint`.
+2. **Push a `main`** → `.github/workflows/deploy-equity-radar.yml`:
+   - Valida manifiestos y construye/publica `ghcr.io/gabrielwyp/equity-radar:main-<sha12>` (`linux/arm64`) en `ubuntu-latest`.
+   - Despliega en el runner **dentro del cluster** (`Equity_Radar/ci-runner`, labels `[self-hosted, equity-radar]`) con un `ServiceAccount` limitado exclusivamente al namespace `equity-radar` (sin kubeconfig como secret).
+   - Verifica `/health`, `/ready` (interno `200`, Traefik `403`) y que `POST /api/refresh` sin token devuelva `401/403`.
+
+## Bootstrap (una sola vez, manual)
 
 ```bash
-cd Equity_Radar/app
-pip install -r requirements.txt pytest
-pytest -v
+kubectl apply -f Equity_Radar/ci-runner/namespace.yaml
 
-# Escanear Top 10 o S&P 500
-python analyzer.py --universe top10
-python server.py --port 8080
+# 1. Token de registro del runner (válido 1h; la registración queda persistida en el PVC)
+kubectl -n equity-radar create secret generic equity-radar-runner-registration \
+  --from-literal=RUNNER_TOKEN="$(gh api -X POST repos/gabrielWYP/K3S_Infra/actions/runners/registration-token --jq .token)"
+
+# 2. Token de administrador para el botón 🔒 Admin (POST /api/refresh y /api/backtest/run)
+kubectl -n equity-radar create secret generic equity-radar-admin \
+  --from-literal=EQUITY_RADAR_ADMIN_TOKEN="$(openssl rand -base64 24)"
+
+# 3. Levantar el runner in-cluster
+kubectl apply -k Equity_Radar/ci-runner
 ```
 
-## Despliegue en K3S
+Para consultar tu token de administrador en cualquier momento:
+```bash
+kubectl -n equity-radar get secret equity-radar-admin \
+  -o jsonpath='{.data.EQUITY_RADAR_ADMIN_TOKEN}' | base64 -d; echo
+```
 
-- **Namespace:** `equity-radar`
-- **Dominios:** `equity-radar.gabrielysidro.me` y `equity-radar.ikigais.app` (Traefik `IngressRoute` con `equity-radar-security-headers`)
-- **Almacenamiento:** PVC `equity-radar-data` (`4Gi`, `local-path`) compartido entre el `Deployment` web y los `CronJob` en `gabo-vm-arm` (SQLite en modo `WAL`).
-- **CI/CD:**
-  - PRs → `.github/workflows/validate-equity-radar.yml` (`pytest`, build Docker, `kubectl kustomize`, `validate-manifests.sh`, `kubeconform -strict`, `yamllint`).
-  - Push a `main` / `workflow_dispatch` → `.github/workflows/deploy-equity-radar.yml` (construye imagen `linux/arm64` en `ghcr.io/gabrielwyp/equity-radar` y despliega a K3S con verificación `/health` y `/ready`).
+## Cloudflare DNS
+
+Crear registro DNS **Proxied**:
+- `Type: CNAME`, `Name: equity-radar`, `Target: gabrielysidro.me` (en la zona `gabrielysidro.me`)
+- Opcional: `Type: CNAME`, `Name: equity-radar`, `Target: ikigais.app` (en la zona `ikigais.app`)
+
+## Orden de ejecución y cadencia
+
+1. **`equity-radar-refresh` (CronJob, Lun–Vie 22:15 UTC):** actualiza cotizaciones post-cierre, detecta nuevos `10-Q`/`10-K` en SEC EDGAR y recalcula scores `v3` en SQLite (`WAL`).
+2. **`equity-radar` (Deployment :8080):** sirve el dashboard web; las vistas son públicas (solo lectura) y los botones de disparo manual requieren el token de administrador (`🔒 Admin`).
+3. **`equity-radar-backtest` (CronJob trimestral, 1er domingo Ene/Abr/Jul/Oct 06:00 UTC):** re-valida el backtest histórico sobre el S&P 500.

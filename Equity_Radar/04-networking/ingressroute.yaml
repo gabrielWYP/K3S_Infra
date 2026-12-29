@@ -8,8 +8,18 @@ spec:
   entryPoints:
     - web
   routes:
+    # Block cluster-internal readiness probe from the public internet (403).
+    - kind: Rule
+      match: (Host(`equity-radar.gabrielysidro.me`) || Host(`equity-radar.ikigais.app`)) && PathPrefix(`/ready`)
+      priority: 200
+      middlewares:
+        - name: equity-radar-internal-paths
+      services:
+        - name: equity-radar
+          port: 8080
     - kind: Rule
       match: Host(`equity-radar.gabrielysidro.me`) || Host(`equity-radar.ikigais.app`)
+      priority: 100
       middlewares:
         - name: equity-radar-security-headers
       services:

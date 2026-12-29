@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Structural guards for the rendered Equity Radar manifests.
+# Structural guards for the rendered Equity Radar and ci-runner manifests.
 set -euo pipefail
 
-manifest="${1:?usage: validate-manifests.sh <rendered-manifest.yaml>}"
+manifest="${1:?usage: validate-manifests.sh <rendered-app.yaml> [rendered-runner.yaml]}"
+runner_manifest="${2:-}"
 
 fail() {
   echo "Equity Radar manifest guard failed: $*" >&2
@@ -29,7 +30,19 @@ test "$(grep --count '^kind: IngressRoute$' "${manifest}")" = "1" \
   || fail "expected exactly one IngressRoute"
 test "$(grep --count '^kind: CronJob$' "${manifest}")" = "2" \
   || fail "expected exactly two CronJobs (refresh and backtest)"
+test "$(grep --count '^kind: Middleware$' "${manifest}")" = "2" \
+  || fail "expected two Middlewares (security-headers and internal-paths)"
 
+# Optional admin secretRef must stay optional so pods never crash-loop on a fresh cluster.
+grep --after-context=2 'secretRef:' "${manifest}" | grep --quiet 'name: equity-radar-admin' \
+  || fail "missing equity-radar-admin secretRef"
+grep --after-context=2 'secretRef:' "${manifest}" | grep --quiet 'optional: true' \
+  || fail "equity-radar-admin secretRef must stay optional"
+
+grep --fixed-strings --quiet 'EQUITY_RADAR_REQUIRE_ADMIN_TOKEN: "true"' "${manifest}" \
+  || fail "missing EQUITY_RADAR_REQUIRE_ADMIN_TOKEN guard in ConfigMap"
+grep --fixed-strings --quiet 'equity-radar-internal-paths' "${manifest}" \
+  || fail "missing internal-paths edge deny middleware"
 grep --fixed-strings --quiet 'ghcr.io/gabrielwyp/equity-radar:bootstrap' "${manifest}" \
   || fail "missing bootstrap image tag placeholder"
 grep --fixed-strings --quiet 'path: /health' "${manifest}" \
@@ -46,5 +59,18 @@ grep --fixed-strings --quiet 'equity-radar.gabrielysidro.me' "${manifest}" \
   || fail "missing gabrielysidro.me host route"
 grep --fixed-strings --quiet 'equity-radar.ikigais.app' "${manifest}" \
   || fail "missing ikigais.app host route"
+
+if [ -n "${runner_manifest}" ]; then
+  if grep --quiet '^kind: Secret$' "${runner_manifest}"; then
+    fail "Secret objects must not be part of ci-runner Kustomize render"
+  fi
+  if grep --quiet '^kind: ClusterRole' "${runner_manifest}"; then
+    fail "ci-runner must stay namespace-scoped (no ClusterRole/ClusterRoleBinding)"
+  fi
+  grep --fixed-strings --quiet 'name: equity-radar-deployer' "${runner_manifest}" \
+    || fail "missing equity-radar-deployer ServiceAccount/Role"
+  grep --fixed-strings --quiet 'value: equity-radar,k3s' "${runner_manifest}" \
+    || fail "missing equity-radar,k3s runner labels"
+fi
 
 echo "Equity Radar manifest guards passed"

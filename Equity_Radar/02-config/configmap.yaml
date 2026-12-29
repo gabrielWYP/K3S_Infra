@@ -9,3 +9,4 @@ data:
   EQUITY_RADAR_DATA_DIR: /var/lib/equity-radar
   SEC_USER_AGENT: "EquityRadarK3S/1.0 (gabriel@ikigais.app)"
   EQUITY_RADAR_UNIVERSE: sp500
+  EQUITY_RADAR_REQUIRE_ADMIN_TOKEN: "true"

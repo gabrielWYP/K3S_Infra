@@ -115,3 +115,25 @@ def test_storage_wal_and_new_filing_detection():
         loaded = db.get_company("TEST")
         assert loaded is not None
         assert len(loaded["score_history"]) == 2
+
+
+def test_admin_auth_guards(monkeypatch):
+    import server  # noqa: E402
+
+    # Local dev mode (no token required)
+    monkeypatch.delenv("EQUITY_RADAR_REQUIRE_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("EQUITY_RADAR_ADMIN_TOKEN", raising=False)
+    assert server._is_admin_required() is False
+    assert server._check_admin_auth({})[0] is True
+
+    # Production mode without configured Secret -> 403 fail-closed
+    monkeypatch.setenv("EQUITY_RADAR_REQUIRE_ADMIN_TOKEN", "true")
+    ok, status, _ = server._check_admin_auth({})
+    assert ok is False and status == 403
+
+    # Production mode with Secret configured -> 401 on missing/wrong, 200 on valid
+    monkeypatch.setenv("EQUITY_RADAR_ADMIN_TOKEN", "super-secret-token")
+    assert server._check_admin_auth({})[:2] == (False, 401)
+    assert server._check_admin_auth({"X-Admin-Token": "wrong"})[:2] == (False, 401)
+    assert server._check_admin_auth({"X-Admin-Token": "super-secret-token"})[:2] == (True, 200)
+    assert server._check_admin_auth({"Authorization": "Bearer super-secret-token"})[:2] == (True, 200)

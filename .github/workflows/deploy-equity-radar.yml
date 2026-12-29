@@ -39,7 +39,10 @@ jobs:
         run: |
           set -euo pipefail
           kubectl kustomize Equity_Radar > "${RUNNER_TEMP}/equity-radar.yaml"
-          bash Equity_Radar/tests/validate-manifests.sh "${RUNNER_TEMP}/equity-radar.yaml"
+          kubectl kustomize Equity_Radar/ci-runner > "${RUNNER_TEMP}/equity-radar-runner.yaml"
+          bash Equity_Radar/tests/validate-manifests.sh \
+            "${RUNNER_TEMP}/equity-radar.yaml" \
+            "${RUNNER_TEMP}/equity-radar-runner.yaml"
 
       - name: Validate Kubernetes schemas
         env:
@@ -51,7 +54,7 @@ jobs:
           "${RUNNER_TEMP}/kubeconform" -strict -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-            -summary "${RUNNER_TEMP}/equity-radar.yaml"
+            -summary "${RUNNER_TEMP}/equity-radar.yaml" "${RUNNER_TEMP}/equity-radar-runner.yaml"
 
   build:
     name: Build and push ARM64 image
@@ -108,10 +111,11 @@ jobs:
   deploy:
     name: Deploy to K3S
     needs: build
-    runs-on: self-hosted
+    # In-cluster runner pod (Equity_Radar/ci-runner); its ServiceAccount can only
+    # touch the equity-radar namespace, so no kubeconfig secret is involved.
+    runs-on: [self-hosted, equity-radar]
     env:
       IMAGE_TAG: ${{ needs.build.outputs.image-tag }}
-      KUBECONFIG: /tmp/equity-radar-kubeconfig-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - name: Checkout infrastructure
         uses: actions/checkout@v6
@@ -120,16 +124,10 @@ jobs:
           ref: main
 
       - name: Validate deployment inputs
-        env:
-          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
         run: |
           set -euo pipefail
           [[ "${IMAGE_TAG}" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$ ]] || {
             echo "::error::Invalid OCI image tag"
-            exit 1
-          }
-          test -n "${KUBECONFIG_B64:-}" || {
-            echo "::error::Missing required secret: KUBECONFIG_B64"
             exit 1
           }
 
@@ -151,16 +149,12 @@ jobs:
           chmod u+x "${INSTALL_DIR}/kubectl"
           echo "${INSTALL_DIR}" >> "${GITHUB_PATH}"
 
-      - name: Configure K3S access
-        env:
-          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+      - name: Check admin runtime secret
         run: |
           set -euo pipefail
-          umask 077
-          printf '%s' "${KUBECONFIG_B64}" | base64 --decode > "${KUBECONFIG}"
-          kubectl cluster-info
-          kubectl create namespace "${KUBE_NAMESPACE}" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl get secret equity-radar-admin --namespace "${KUBE_NAMESPACE}" > /dev/null || {
+            echo "::warning::Secret equity-radar/equity-radar-admin is missing; mutating endpoints stay locked (403)"
+          }
 
       - name: Apply immutable release
         run: |
@@ -170,23 +164,44 @@ jobs:
           kubectl apply -k Equity_Radar
 
       - name: Wait for rollout
-        run: |
-          set -euo pipefail
-          kubectl rollout status deployment/equity-radar \
-            --namespace "${KUBE_NAMESPACE}" --timeout=5m
+        run: kubectl rollout status deployment/equity-radar --namespace "${KUBE_NAMESPACE}" --timeout=5m
 
-      - name: Verify internal service health
+      - name: Verify service health and edge security
         run: |
           set -euo pipefail
-          service_dns="equity-radar.${KUBE_NAMESPACE}.svc.cluster.local:8080"
-          kubectl run equity-radar-health-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
-            --namespace "${KUBE_NAMESPACE}" --rm --restart=Never \
-            --image=curlimages/curl:8.16.0 --attach --quiet -- \
-            --fail --silent --show-error "http://${service_dns}/health"
-          kubectl run equity-radar-ready-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT} \
-            --namespace "${KUBE_NAMESPACE}" --rm --restart=Never \
-            --image=curlimages/curl:8.16.0 --attach --quiet -- \
-            --fail --silent --show-error "http://${service_dns}/ready"
+          # Runner image ships curl 7.68 without --retry-all-errors.
+          probe() {
+            for attempt in 1 2 3 4 5 6; do
+              if curl -fsS --max-time 10 "$@"; then
+                echo
+                return 0
+              fi
+              echo "probe attempt ${attempt} failed; retrying in 5s"
+              sleep 5
+            done
+            return 1
+          }
+          probe "http://equity-radar.${KUBE_NAMESPACE}.svc.cluster.local:8080/health"
+          probe "http://equity-radar.${KUBE_NAMESPACE}.svc.cluster.local:8080/ready"
+          probe -H "Host: ${PUBLIC_HOST}" "http://traefik.kube-system.svc.cluster.local/health"
+
+          # Verify /ready is denied (403) at the Traefik edge
+          ready_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+            -H "Host: ${PUBLIC_HOST}" "http://traefik.kube-system.svc.cluster.local/ready" || echo 000)"
+          test "${ready_code}" = "403" || {
+            echo "::error::/ready must return 403 via Traefik (got ${ready_code})"
+            exit 1
+          }
+
+          # Verify unauthenticated POST /api/refresh is rejected (401 or 403)
+          auth_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST \
+            -H "Content-Type: application/json" -d '{"universe":"top10"}' \
+            "http://equity-radar.${KUBE_NAMESPACE}.svc.cluster.local:8080/api/refresh" || echo 000)"
+          test "${auth_code}" = "401" -o "${auth_code}" = "403" || {
+            echo "::error::Unauthenticated /api/refresh must return 401/403 (got ${auth_code})"
+            exit 1
+          }
+          echo "Security checks passed (/ready=${ready_code}, unauth /api/refresh=${auth_code})"
 
       - name: Probe public URL (informative)
         run: |
@@ -194,22 +209,16 @@ jobs:
           if [ "${code}" = "200" ]; then
             echo "Public URL OK"
           else
-            echo "::warning::https://${PUBLIC_HOST}/health answered ${code}; verify Cloudflare DNS for ${PUBLIC_HOST}"
+            echo "::warning::https://${PUBLIC_HOST}/health answered ${code}; check Cloudflare CNAME for ${PUBLIC_HOST}"
           fi
 
       - name: Roll back failed release
         if: failure()
-        run: |
-          set +e
-          kubectl rollout undo deployment/equity-radar --namespace "${KUBE_NAMESPACE}"
+        run: kubectl rollout undo deployment/equity-radar --namespace "${KUBE_NAMESPACE}" || echo "::warning::No previous revision to roll back to"
 
       - name: Deployment diagnostics
         if: failure()
         run: |
-          kubectl get deployments,cronjobs,pods,services,ingressroutes,pvc \
+          kubectl get deployments,cronjobs,pods,services,ingressroutes,middlewares,pvc \
             --namespace "${KUBE_NAMESPACE}" -o wide || true
           kubectl get events --namespace "${KUBE_NAMESPACE}" --sort-by='.lastTimestamp' | tail -30 || true
-
-      - name: Remove kubeconfig
-        if: always()
-        run: rm -f "${KUBECONFIG}"
