@@ -49,7 +49,10 @@ jobs:
         run: |
           set -euo pipefail
           kubectl kustomize Equity_Radar > "${RUNNER_TEMP}/equity-radar.yaml"
-          bash Equity_Radar/tests/validate-manifests.sh "${RUNNER_TEMP}/equity-radar.yaml"
+          kubectl kustomize Equity_Radar/ci-runner > "${RUNNER_TEMP}/equity-radar-runner.yaml"
+          bash Equity_Radar/tests/validate-manifests.sh \
+            "${RUNNER_TEMP}/equity-radar.yaml" \
+            "${RUNNER_TEMP}/equity-radar-runner.yaml"
 
       - name: Install kubeconform
         env:
@@ -65,7 +68,7 @@ jobs:
           kubeconform -strict -ignore-missing-schemas \
             -schema-location default \
             -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-            -summary "${RUNNER_TEMP}/equity-radar.yaml"
+            -summary "${RUNNER_TEMP}/equity-radar.yaml" "${RUNNER_TEMP}/equity-radar-runner.yaml"
 
       - name: Lint YAML
         run: |

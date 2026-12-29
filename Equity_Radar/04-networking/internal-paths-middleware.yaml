@@ -1,0 +1,13 @@
+# Edge deny for internal cluster probe paths (/ready).
+# Matches the Bot_Trading precedent: evaluated at the connection level so
+# X-Forwarded-For headers cannot bypass it.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: equity-radar-internal-paths
+  labels:
+    app.kubernetes.io/name: equity-radar
+spec:
+  ipAllowList:
+    sourceRange:
+      - 127.0.0.1/32

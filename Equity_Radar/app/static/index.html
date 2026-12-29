@@ -23,6 +23,8 @@
           <button class="v-btn" data-view="backtest">Backtesting (2019–2026)</button>
         </div>
 
+        <button id="adminLockBtn" class="btn-lock hidden" title="Autenticación de administrador para actualizar datos">🔒 Admin</button>
+
         <div id="radarControls" class="radar-controls">
           <div class="horizon-switch" role="group" aria-label="Horizonte temporal">
             <button class="h-btn active" data-horizon="global">Global</button>
@@ -316,6 +318,26 @@
     <div class="modal-card">
       <button id="modalClose" class="modal-close" aria-label="Cerrar">&times;</button>
       <div id="modalContent"></div>
+    </div>
+  </div>
+
+  <!-- Admin Token Modal -->
+  <div id="authModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" id="authBackdrop"></div>
+    <div class="modal-card auth-card">
+      <button id="authClose" class="modal-close" aria-label="Cerrar">&times;</button>
+      <h2 style="font-size:1.1rem;margin-bottom:6px">Desbloquear modo Administrador</h2>
+      <p style="font-size:0.83rem;color:var(--muted);margin-bottom:14px">
+        Para evitar abuso público de los escaneos SEC (500 empresas), actualizar datos o lanzar backtests requiere el token de administrador. Se guarda solo en esta pestaña (<code>sessionStorage</code>).
+      </p>
+      <form id="authForm" class="auth-form">
+        <input id="authTokenInput" type="password" placeholder="Ingresa EQUITY_RADAR_ADMIN_TOKEN..." autocomplete="off" required />
+        <div id="authError" class="auth-error hidden"></div>
+        <div class="auth-actions">
+          <button type="submit" class="btn-primary">Desbloquear</button>
+          <button type="button" id="authLogoutBtn" class="btn-secondary hidden">Bloquear sesión</button>
+        </div>
+      </form>
     </div>
   </div>
 

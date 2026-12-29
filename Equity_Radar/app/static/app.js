@@ -12,6 +12,9 @@ const state = {
   btIndex: "global",
   btHorizon: "1y",
   btPollTimer: null,
+  adminRequired: false,
+  adminToken: sessionStorage.getItem("equity_radar_admin_token") || "",
+  pendingAction: null,
 };
 
 const HORIZON_COPY = {
@@ -72,8 +75,56 @@ async function loadOverview() {
   const res = await fetch(`/api/overview?horizon=${encodeURIComponent(state.horizon)}`);
   const data = await res.json();
   state.overview = data;
+  state.adminRequired = Boolean(data.admin_required);
+  updateAdminLockUI();
   renderAll();
   syncJobProgress(data.job);
+}
+
+function updateAdminLockUI() {
+  const btn = document.getElementById("adminLockBtn");
+  if (!btn) return;
+  if (!state.adminRequired) {
+    btn.classList.add("hidden");
+    return;
+  }
+  btn.classList.remove("hidden");
+  if (state.adminToken) {
+    btn.classList.add("unlocked");
+    btn.textContent = "🔓 Admin";
+  } else {
+    btn.classList.remove("unlocked");
+    btn.textContent = "🔒 Admin";
+  }
+}
+
+function openAuthModal(pendingFn = null, errMsg = "") {
+  state.pendingAction = pendingFn;
+  const modal = document.getElementById("authModal");
+  const input = document.getElementById("authTokenInput");
+  const errEl = document.getElementById("authError");
+  const logoutBtn = document.getElementById("authLogoutBtn");
+  input.value = "";
+  if (errMsg) {
+    errEl.textContent = errMsg;
+    errEl.classList.remove("hidden");
+  } else {
+    errEl.classList.add("hidden");
+  }
+  logoutBtn.classList.toggle("hidden", !state.adminToken);
+  modal.classList.remove("hidden");
+  setTimeout(() => input.focus(), 50);
+}
+
+function closeAuthModal() {
+  document.getElementById("authModal").classList.add("hidden");
+  state.pendingAction = null;
+}
+
+function adminHeaders() {
+  const hdrs = { "Content-Type": "application/json" };
+  if (state.adminToken) hdrs["X-Admin-Token"] = state.adminToken;
+  return hdrs;
 }
 
 function renderAll() {
@@ -518,6 +569,10 @@ async function pollStatus() {
 }
 
 async function triggerRefresh(universeSpec, force = true) {
+  if (state.adminRequired && !state.adminToken) {
+    openAuthModal(() => triggerRefresh(universeSpec, force));
+    return;
+  }
   let universe = universeSpec;
   let limit = null;
   if (universeSpec.includes(":")) {
@@ -527,10 +582,17 @@ async function triggerRefresh(universeSpec, force = true) {
   }
   const res = await fetch("/api/refresh", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders(),
     body: JSON.stringify({ universe, limit, force }),
   });
   const data = await res.json();
+  if (res.status === 401 || res.status === 403) {
+    state.adminToken = "";
+    sessionStorage.removeItem("equity_radar_admin_token");
+    updateAdminLockUI();
+    openAuthModal(() => triggerRefresh(universeSpec, force), data.error || "Token inválido");
+    return;
+  }
   syncJobProgress(data.job);
 }
 
@@ -832,7 +894,11 @@ document.querySelectorAll("#btHorizonSwitch .h-btn").forEach((btn) => {
   });
 });
 
-document.getElementById("btRunBtn").addEventListener("click", async () => {
+async function triggerBacktestRun() {
+  if (state.adminRequired && !state.adminToken) {
+    openAuthModal(() => triggerBacktestRun());
+    return;
+  }
   const spec = document.getElementById("btUniverseSelect").value;
   let universe = spec;
   let limit = null;
@@ -843,11 +909,52 @@ document.getElementById("btRunBtn").addEventListener("click", async () => {
   }
   const res = await fetch("/api/backtest/run", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders(),
     body: JSON.stringify({ universe, limit }),
   });
   const data = await res.json();
+  if (res.status === 401 || res.status === 403) {
+    state.adminToken = "";
+    sessionStorage.removeItem("equity_radar_admin_token");
+    updateAdminLockUI();
+    openAuthModal(() => triggerBacktestRun(), data.error || "Token inválido");
+    return;
+  }
   syncBtProgress(data.job);
+}
+
+document.getElementById("btRunBtn").addEventListener("click", triggerBacktestRun);
+
+document.getElementById("adminLockBtn").addEventListener("click", () => openAuthModal(null));
+document.getElementById("authClose").addEventListener("click", closeAuthModal);
+document.getElementById("authBackdrop").addEventListener("click", closeAuthModal);
+document.getElementById("authLogoutBtn").addEventListener("click", () => {
+  state.adminToken = "";
+  sessionStorage.removeItem("equity_radar_admin_token");
+  updateAdminLockUI();
+  closeAuthModal();
+});
+document.getElementById("authForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const token = document.getElementById("authTokenInput").value.trim();
+  const errEl = document.getElementById("authError");
+  const res = await fetch("/api/auth/check", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Admin-Token": token },
+    body: "{}",
+  });
+  const data = await res.json();
+  if (res.ok && data.ok) {
+    state.adminToken = token;
+    sessionStorage.setItem("equity_radar_admin_token", token);
+    updateAdminLockUI();
+    const fn = state.pendingAction;
+    closeAuthModal();
+    if (fn) fn();
+  } else {
+    errEl.textContent = data.message || "Token inválido";
+    errEl.classList.remove("hidden");
+  }
 });
 
 loadOverview();

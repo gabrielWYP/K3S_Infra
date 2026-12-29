@@ -1,13 +1,14 @@
 """Lightweight HTTP server and REST API for the Equity Radar web dashboard."""
 
 import argparse
+import hmac
 import json
 import mimetypes
 import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from analyzer import EquityAnalyzer
@@ -104,6 +105,40 @@ def _start_backtest_job(universe: str = "backtest35", limit: Any = None) -> Dict
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
     return {"started": True, "job": _get_bt_snapshot()}
+
+
+def _is_admin_required() -> bool:
+    require_flag = os.environ.get("EQUITY_RADAR_REQUIRE_ADMIN_TOKEN", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    has_token = bool(os.environ.get("EQUITY_RADAR_ADMIN_TOKEN", "").strip())
+    return require_flag or has_token
+
+
+def _check_admin_auth(headers: Any) -> Tuple[bool, int, str]:
+    """Validate X-Admin-Token or Bearer token for mutating endpoints."""
+    if not _is_admin_required():
+        return True, 200, "ok"
+
+    expected = os.environ.get("EQUITY_RADAR_ADMIN_TOKEN", "").strip()
+    if not expected:
+        return (
+            False,
+            403,
+            "Accion deshabilitada: falta configurar el Secret equity-radar-admin en el servidor.",
+        )
+
+    provided = (headers.get("X-Admin-Token") or "").strip()
+    if not provided:
+        auth_hdr = (headers.get("Authorization") or "").strip()
+        if auth_hdr.lower().startswith("bearer "):
+            provided = auth_hdr[7:].strip()
+
+    if not provided or not hmac.compare_digest(provided, expected):
+        return False, 401, "Token de administrador invalido o faltante."
+    return True, 200, "ok"
 
 
 def _compact_card(rec: Dict[str, Any], horizon: str) -> Dict[str, Any]:
@@ -218,6 +253,7 @@ def _build_overview(horizon: str = "global") -> Dict[str, Any]:
         "recent_filings": recent_filings,
         "last_run": _storage.get_last_run(),
         "job": _get_job_snapshot(),
+        "admin_required": _is_admin_required(),
     }
 
 
@@ -372,6 +408,7 @@ class EquityRadarHandler(BaseHTTPRequestHandler):
                     "has_oot": load_saved_backtest(period="oot_2014_2018") is not None,
                     "data": saved,
                     "job": _get_bt_snapshot(),
+                    "admin_required": _is_admin_required(),
                 }
             )
             return
@@ -404,7 +441,16 @@ class EquityRadarHandler(BaseHTTPRequestHandler):
         except Exception:
             body = {}
 
+        if parsed.path == "/api/auth/check":
+            ok, status, msg = _check_admin_auth(self.headers)
+            self._send_json({"ok": ok, "message": msg, "admin_required": _is_admin_required()}, status=status)
+            return
+
         if parsed.path == "/api/refresh":
+            ok, status, msg = _check_admin_auth(self.headers)
+            if not ok:
+                self._send_json({"error": msg}, status=status)
+                return
             universe = str(body.get("universe") or "top10")
             force = bool(body.get("force", False))
             limit = body.get("limit")
@@ -418,6 +464,10 @@ class EquityRadarHandler(BaseHTTPRequestHandler):
             return
 
         if parsed.path == "/api/backtest/run":
+            ok, status, msg = _check_admin_auth(self.headers)
+            if not ok:
+                self._send_json({"error": msg}, status=status)
+                return
             universe = str(body.get("universe") or "backtest35")
             limit = body.get("limit")
             if limit is not None:
